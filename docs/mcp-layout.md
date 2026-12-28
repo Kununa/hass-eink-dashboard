@@ -1,40 +1,103 @@
-# Editing E-Ink Dashboard from Home Assistant MCP
+# Edit dashboard layouts with Home Assistant MCP
 
-This local build adds two administrator-only Home Assistant WebSocket commands to E-Ink Dashboard 0.10.0. It uses the installed HA-MCP server and its existing `ha_call_service` tool. No MCP source change, extra token or second server is needed.
+Use an AI assistant connected to [HA-MCP](https://github.com/homeassistant-ai/ha-mcp)
+to arrange widgets on the same dashboard you edit in Lovelace. For example,
+you can ask your assistant to make a focused change.
 
-## Installation and rollback
+> Add tomorrow’s weather below my calendar. Keep the other widgets in place
+> and show me a preview before saving.
 
-1. Back up the current Home Assistant configuration and the installed `custom_components/eink_dashboard` folder. This package is intended for version 0.10.0.
-2. Extract the patched integration ZIP into `/config/custom_components/eink_dashboard/`. The ZIP has `manifest.json` at its root. Keep the existing config entry and its storage.
-3. Restart Home Assistant. Use `ha_list_services` with `catalog="ws_commands"` and `query="eink_dashboard"` to confirm that both new commands appear. The HA-MCP connection must be an administrator and allow WebSocket calls.
-4. To roll back, restore the original folder or redownload the official release in HACS, then restart. HACS upgrades can overwrite these additions. Restoring code alone does not revert layout edits.
+E-Ink Dashboard exposes layout editing through Home Assistant’s WebSocket
+API. HA-MCP calls these commands through its `ha_call_service` tool. Reading
+and saving layouts requires a Home Assistant administrator account and an
+MCP connection that allows WebSocket calls.
 
-## Agent workflow
+## Select a dashboard
 
-Use `ha_get_integration(domain="eink_dashboard")` to find the config entry. The entry ID differs from the image entity ID and the OpenDisplay device ID. Pass the JSON examples below to `ha_call_service` as arguments. Supply the current best-practices acknowledgment separately if required by the server.
+Call `ha_get_integration(domain="eink_dashboard")` and find the entry whose
+title matches your dashboard. Use its configuration entry ID for `ENTRY_ID`
+in the examples below. Each display has its own entry.
 
-1. Read the dashboard. Keep a copy of the complete original widget array for rollback.
+To discover available commands, call
+`ha_list_services(catalog="ws_commands", query="eink_dashboard")`.
 
-```json
-{"ws_command":"eink_dashboard/get_layout","data":{"entry_id":"ENTRY_ID"}}
-```
+## Read the layout
 
-The result contains `widgets`, `revision`, `display`, `device`, `widget_types` and `max_widgets`. Coordinates use pixels. Preserve unrelated widgets, nested options and drawing order. The revision covers the widget array only. Check display dimensions again if the device settings change.
-
-2. Render a proposed nonempty widget list without saving. The existing command returns one SVG per widget. An empty preview list renders the saved layout.
-
-```json
-{"ws_command":"eink_dashboard/render_widgets","data":{"entry_id":"ENTRY_ID","widgets":[{"type":"heading","text":"Today","x":32,"y":32}]}}
-```
-
-3. Save the **entire** desired array. The example below replaces everything with one heading. An empty array clears the display layout. Use the actual revision from step 1.
+Pass each JSON example to `ha_call_service`. If your HA-MCP server requires
+a best-practices acknowledgment, include it in the tool arguments.
 
 ```json
-{"ws_command":"eink_dashboard/set_layout","data":{"entry_id":"ENTRY_ID","expected_revision":"REVISION","widgets":[{"type":"heading","text":"Today","x":32,"y":32}]}}
+{
+  "ws_command": "eink_dashboard/get_layout",
+  "data": {
+    "entry_id": "ENTRY_ID"
+  }
+}
 ```
 
-The command shares the editor's structural checks, persistence and image refresh. It returns `revision` and `count`. It does not validate every widget-specific field or directly upload to OpenDisplay. Existing delivery automations can send the new image. On conflict, re-read and reconcile edits. On a timeout or refresh error, read before retrying because storage may already have changed.
+The response includes the ordered `widgets` array, its `revision`, the
+`display` dimensions in pixels, `device` details, supported `widget_types`
+and `max_widgets`. Keep the original array and revision while you edit.
+Preserve the order and nested settings of widgets you want to keep.
 
-4. Verify with another read. To undo, submit the original array with the current revision after checking for intervening edits. Reload any browser editors left open before saving from them. The existing browser POST is unconditional.
+## Preview widgets
 
-The image endpoint has the original integration's access rules. Keep sensitive content out of dashboards whose PNG URL is reachable by others.
+This example previews a heading on an empty dashboard. The renderer returns
+one SVG per widget in array order. Previewing leaves the saved layout and
+display image unchanged.
+
+```json
+{
+  "ws_command": "eink_dashboard/render_widgets",
+  "data": {
+    "entry_id": "ENTRY_ID",
+    "widgets": [
+      {"type": "heading", "heading": "Today", "x": 32, "y": 32, "w": 360, "h": 72}
+    ]
+  }
+}
+```
+
+Omit `widgets` or pass an empty array to preview the saved widgets.
+See [Available widgets](../README.md#available-widgets) for layout ideas.
+
+## Save and verify
+
+**Saving replaces the entire widget list.** On an existing dashboard, include
+all the widgets you want to retain. The example below saves just the heading.
+An empty array clears the layout.
+
+Replace `REVISION` with the value returned by `get_layout`.
+
+```json
+{
+  "ws_command": "eink_dashboard/set_layout",
+  "data": {
+    "entry_id": "ENTRY_ID",
+    "expected_revision": "REVISION",
+    "widgets": [
+      {"type": "heading", "heading": "Today", "x": 32, "y": 32, "w": 360, "h": 72}
+    ]
+  }
+}
+```
+
+E-Ink Dashboard checks the widget list, saves it and refreshes the dashboard
+image. The response includes the new `revision` and widget `count`. Call
+`get_layout` again to verify the result. Physical displays receive the image
+through their usual [delivery method](../README.md#device-setup).
+
+## Editing from multiple clients
+
+- **Revision conflict** — Read the layout again, merge your changes with the
+  latest widgets and preview the result before saving. The revision covers
+  widgets only. Check the dimensions again if the display settings changed.
+- **Timeout or refresh error** — Read the layout before retrying. The save
+  may have completed before the image refresh failed.
+- **Open Lovelace editor** — Reload the editor after an MCP edit. Saving
+  from an older browser tab can overwrite the newer layout.
+- **Undo** — Check for intervening edits, then submit the original widget
+  array with the current revision.
+
+The dashboard PNG endpoint is accessible without authentication. Avoid
+sensitive content if others can reach the image URL.
